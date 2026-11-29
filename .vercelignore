@@ -1,0 +1,11 @@
+.venv/
+.tools/
+tests/
+docs/
+*.docx
+*.xml
+*.sqlite3*
+*.log
+places-audit.json
+places-cache.before-audit.json
+osm-places-audit-input.json

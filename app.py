@@ -7,12 +7,13 @@ import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from universities import UNIVERSITIES
-from database import database, absolute_path
+from database import database, absolute_path, postgres_database
 
 app = Flask(__name__)
 configured_db = os.environ.get('REPORT_DB')
+app.config['DATABASE_URL'] = os.environ.get('DATABASE_URL')
 app.config['REPORT_DB'] = str(Path(__file__).with_name('reports.sqlite3'))
-if configured_db is not None:
+if configured_db is not None and not app.config['DATABASE_URL'] and not os.environ.get('VERCEL'):
     path = absolute_path(configured_db)
     with database(path, existing=True, write=True) as db:
         # Opening an existing SQLite file can fall back to read-only access.
@@ -52,6 +53,12 @@ def remember_visitor(response):
 
 @contextmanager
 def report_database(*, write=False):
+    if app.config['DATABASE_URL']:
+        with postgres_database(app.config['DATABASE_URL']) as db:
+            yield db
+        return
+    if os.environ.get('VERCEL'):
+        raise RuntimeError('DATABASE_URL is required on Vercel')
     with database(app.config['REPORT_DB'], existing=configured_db is not None, write=write) as db:
         yield db
 

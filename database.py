@@ -1,7 +1,27 @@
 import argparse
 from contextlib import closing, contextmanager
+import os
 from pathlib import Path
 import sqlite3
+
+
+class PostgresDatabase:
+    def __init__(self, connection):
+        self.connection = connection
+
+    def execute(self, query, params=()):
+        # Application queries use positional SQLite placeholders in both backends.
+        return self.connection.execute(query.replace('?', '%s'), params)
+
+
+@contextmanager
+def postgres_database(url):
+    from psycopg import connect
+    from psycopg.rows import dict_row
+
+    with connect(url, row_factory=dict_row, prepare_threshold=None,
+                 sslmode='require', connect_timeout=5) as connection:
+        yield PostgresDatabase(connection)
 
 
 def absolute_path(value):
@@ -54,11 +74,45 @@ def database(path, *, existing=False, write=False):
         yield db
 
 
+def import_sqlite(path, url):
+    # Work on an in-memory copy so even legacy schema upgrades leave the file intact.
+    with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as source:
+        with closing(sqlite3.connect(':memory:')) as snapshot:
+            source.backup(snapshot)
+            snapshot.row_factory = sqlite3.Row
+            prepare_schema(snapshot)
+            observations = snapshot.execute(
+                'SELECT place_id, people_range, observed_at FROM visitor_observations ORDER BY id')
+            plans = snapshot.execute(
+                'SELECT visitor_id, visit_date, place_id, slot, university FROM visit_plans')
+            with postgres_database(url) as target:
+                target.execute('LOCK TABLE visitor_observations, visit_plans IN SHARE ROW EXCLUSIVE MODE')
+                contents = target.execute('''SELECT EXISTS (SELECT 1 FROM visitor_observations)
+                    OR EXISTS (SELECT 1 FROM visit_plans) AS has_data''').fetchone()
+                if contents['has_data']:
+                    raise ValueError('Supabase app tables must be empty before importing')
+                for row in observations:
+                    target.execute('''INSERT INTO visitor_observations (place_id, people_range, observed_at)
+                        VALUES (?, ?, ?)''', tuple(row))
+                for row in plans:
+                    target.execute('''INSERT INTO visit_plans (visitor_id, visit_date, place_id, slot, university)
+                        VALUES (?, ?, ?, ?, ?)''', tuple(row))
+
+
 def main():
     parser = argparse.ArgumentParser(description='Provision the reports database')
-    parser.add_argument('command', choices=['init'])
+    parser.add_argument('command', choices=['init', 'import-sqlite'])
     parser.add_argument('path')
     args = parser.parse_args()
+    if args.command == 'import-sqlite':
+        url = os.environ.get('DATABASE_URL')
+        if not url:
+            parser.error('DATABASE_URL is required for import-sqlite')
+        try:
+            import_sqlite(absolute_path(args.path), url)
+        except (OSError, ValueError, sqlite3.Error) as error:
+            parser.exit(1, f'Cannot import SQLite database: {error}\n')
+        return
     try:
         path = absolute_path(args.path)
         path.touch(exist_ok=False)

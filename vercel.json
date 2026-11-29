@@ -1,0 +1,11 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "flask",
+  "buildCommand": "mkdir -p public && cp -R static public/",
+  "functions": {
+    "app.py": {
+      "includeFiles": "{templates/**,places-cache.json,places-cache-mgsu.json}",
+      "excludeFiles": "{static/**,public/**,tests/**,docs/**,*.docx,*.xml,*.sqlite3*,*.log,places-audit.json,places-cache.before-audit.json,osm-places-audit-input.json}"
+    }
+  }
+}

@@ -3,6 +3,7 @@ import json
 from hashlib import sha256
 import logging
 import math
+import os
 import sqlite3
 import time
 import urllib.parse
@@ -310,6 +311,10 @@ def get_places(university='mai', *, background=True):
     cache = CACHE if university == 'mai' else CACHE.with_name(f'places-cache-{university}.json')
     original = read_snapshot(cache)
     cached = decode_catalogue(original)
+    if os.environ.get('VERCEL'):
+        if cached is None:
+            raise RuntimeError('Каталог заведений отсутствует в сборке')
+        return cached, time.time() - cached['fetched_at'] >= CACHE_TTL
     if cached is not None and time.time() - cached['fetched_at'] < CACHE_TTL:
         return cached, False
     if cached is not None and background:
