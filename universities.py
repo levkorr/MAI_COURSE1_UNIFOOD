@@ -10,7 +10,7 @@ UNIVERSITIES = {
     },
     'mgsu': {
         'name': 'МГСУ', 'title': 'Московский государственный строительный университет',
-        'campus': (55.856067, 37.6954835), 'origin_label': 'МГСУ',
+        'campus': (55.8577534, 37.6918959), 'origin_label': 'МГСУ',
         'address': 'Москва, Ярославское шоссе, 26',
         'location_source': 'https://press.mgsu.ru/contacts/',
         'map': 'neighborhood-mgsu.svg',
