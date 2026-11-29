@@ -184,7 +184,7 @@ function initMap(){
  if(!window.L){$('#schematic-view').textContent='Не удалось загрузить карту. Обновите страницу.';return;}
  const bounds=L.latLngBounds([[0,0],[1000,1000]]);
  schematicMap=L.map('schematic-view',{crs:L.CRS.Simple,minZoom:-5,maxBounds:bounds,maxBoundsViscosity:1,maxZoom:2,zoomSnap:0.1,zoomDelta:0.25,scrollWheelZoom:true,wheelDebounceTime:40,wheelPxPerZoomLevel:180,zoomAnimation:false,markerZoomAnimation:false,fadeAnimation:false,inertia:false,attributionControl:false});
- L.imageOverlay('/static/'+universities[university].map+'?v=universities',bounds,{interactive:false}).addTo(schematicMap);
+ L.imageOverlay('/static/'+universities[university].map+'?v=campus-origin-2',bounds,{interactive:false}).addTo(schematicMap);
  const resetView=()=>{schematicMap.invalidateSize();schematicMap.setMinZoom(-5);const zoom=schematicMap.getBoundsZoom(bounds);schematicMap.setMinZoom(zoom);schematicMap.fitBounds(bounds,{animate:false});};
  const mapView = $('#schematic-view');
  let needsFit = !mapView.clientWidth;
