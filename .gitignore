@@ -5,4 +5,3 @@ reports.sqlite3*
 /places-cache*.lock.sqlite3*
 .tools/
 /.vercel/
-/public/
