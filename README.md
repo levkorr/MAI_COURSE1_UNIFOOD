@@ -1,6 +1,36 @@
 # Между парами
 
-Прототип на Python + Flask для студентов МАИ.
+Веб-приложение на Python и Flask для студентов МАИ и МГСУ. Помогает выбрать, где поесть между парами: показывает заведения на карте, примерное время пешком и свежие оценки загруженности. Будущий визит можно сохранить как план.
+
+[Демо приложения](https://unifood-opal.vercel.app) · [Материалы защиты](docs/defense/README.md)
+
+## Структура проекта
+
+| Путь | Назначение |
+| --- | --- |
+| [`app.py`](app.py) | Точка входа Flask, страницы и API поиска, оценок и планов. |
+| [`universities.py`](universities.py) | Настройки кампусов и расписание перемен. |
+| [`places_source.py`](places_source.py), [`places-cache.json`](places-cache.json), [`places-cache-mgsu.json`](places-cache-mgsu.json) | Загрузка каталога и сохранённые списки заведений МАИ и МГСУ. |
+| [`build_schematic.py`](build_schematic.py) | Сборка схемы кампуса из данных OpenStreetMap. |
+| [`database.py`](database.py), [`supabase/migrations/`](supabase/migrations/) | Хранение оценок и планов в SQLite или PostgreSQL и миграция для Supabase. |
+| [`templates/`](templates/), [`static/`](static/) | Шаблоны Jinja, JavaScript, стили, схемы кампусов, Leaflet и компоненты UI Kit. |
+| [`scripts/`](scripts/), [`skills/osm-update-places/`](skills/osm-update-places/) | Настройка OSMMCP, сверка каталога и скилл его обновления. |
+| [`tests/`](tests/), [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | Тесты Python, браузерный сценарий и конфигурация GitHub Actions. |
+| [`vercel.json`](vercel.json) | Конфигурация развёртывания на Vercel. |
+| [`docs/`](docs/) | Материалы защиты, история разработки и ревью, [правила UI Kit](docs/ui-kit/index.md). |
+
+## Документы проекта
+
+| Документ | Что в нём |
+| --- | --- |
+| [Паспорт проекта](docs/defense/project-plan.md) | Цель, целевая аудитория, гипотеза, сценарии и вклад участников. |
+| [Курсовой отчёт](docs/defense/course-report.docx) | Результаты опроса, реализация приложения и итоги проверок. |
+| [Презентация для защиты](docs/defense/presentation.html) | Шесть слайдов о проблеме, решении и результатах. Скачайте HTML и откройте его в браузере. |
+| [Стандарты разработки и проверки](docs/sdlc/project.md) | Команды проверок и порядок работы с изменениями. |
+| [Правила UI Kit](docs/ui-kit/rules.md) и [каталог компонентов](docs/ui-kit/components.md) | Требования к интерфейсу и описание общих компонентов. |
+| [Настройка OSMMCP](scripts/OSMMCP.md) и [скилл обновления каталога](skills/osm-update-places/SKILL.md) | Подключение MCP-сервера и порядок обновления данных OpenStreetMap. |
+| [Результаты сверки каталога](docs/feat-osm-update-places/review.md) | Что проверили через MCP и какие расхождения нашли. |
+| [Результаты технической проверки](docs/feat-main-code-review/execution.md) | Исправления после ревью и результаты автоматических и браузерных тестов. |
 
 ## Запуск
 
