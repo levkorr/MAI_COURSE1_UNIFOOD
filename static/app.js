@@ -243,7 +243,7 @@ let saved;
 try { saved = new Set(JSON.parse(localStorage.getItem('mp-favorites') || '[]')); } catch { saved = new Set(); }
 function setBreaks(){
  const periods=universities[university].breaks;
- $('#break').innerHTML=periods.map((p,i)=>`<option value="${i}">${p.start} – ${p.end} · ${p.duration} минут</option>`).join('');
+ $('#break').innerHTML=periods.map((p,i)=>`<option value="${i}">${p.label ? p.label + ' · ' : ''}${p.start} – ${p.end} · ${p.duration} минут</option>`).join('');
  $('#break').value=university==='mai'?'1':'0';
  setTimes(true);
 }
