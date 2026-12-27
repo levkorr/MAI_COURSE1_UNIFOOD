@@ -269,11 +269,85 @@ try {
     await tap('#check-in-submit');
     await until(() => run("document.querySelector('#check-in-status').textContent.includes('Сообщение сохранено')"), 'check-in saved');
     await tap('.check-in-close');
-    assert.equal(await run(`[...document.querySelectorAll('#cards .kit-place-card')].find(card => card.querySelector('[data-detail]').dataset.detail === ${JSON.stringify(placeId)}).querySelector('[data-place-status]').textContent.includes('7.5')`), true);
+    assert.equal(await run(`[...document.querySelectorAll('#cards .kit-place-card')].find(card => card.querySelector('[data-detail]').dataset.detail === ${JSON.stringify(placeId)}).querySelector('[data-place-status]').textContent.includes('Ждём подтверждения')`), true);
     assert.equal(await run("document.querySelector('#cards .place-title').dataset.detail"), placeId);
     assert.deepEqual(errors, []);
     console.log(width + 'px: shared place card and real check-in submission');
   }
+  const optionLayout = () => run(`(() => {
+    const dialog = document.querySelector('#check-in');
+    const options = dialog.querySelector('fieldset');
+    return [dialog.offsetWidth, getComputedStyle(options).gridTemplateColumns,
+      [...options.querySelectorAll('label')].map(el => el.offsetHeight)];
+  })()`);
+  const followUpLayouts = new Map();
+  // A second planned visitor must see a blind question before the place gets a colour.
+  const fixture = JSON.parse(await readFile(join(scratch, 'follow-up.json'), 'utf8'));
+  const targetId = JSON.stringify(fixture.id);
+  const targetStatus = `[...document.querySelectorAll('.kit-place-card')].find(card =>
+    card.querySelector('[data-detail]').dataset.detail === ${targetId}).querySelector('[data-place-status]')`;
+  const targetMarker = `[...document.querySelectorAll('.leaflet-marker-icon')].find(el =>
+    el.title.startsWith(${JSON.stringify(fixture.name + ':')}))`;
+  const firstCard = () => run("document.querySelector('#cards .place-title').dataset.detail");
+  const originalFirst = await firstCard();
+  assert.equal(await visible('#confirm-visit'), false);
+  assert.notEqual(originalFirst, fixture.id);
+  assert.equal(await run(`${targetStatus}.textContent.includes('15–20')`), true);
+  await send('Network.setCookie', {url: origin, name: fixture.cookie, value: fixture.value});
+  await run('load(); true');
+  await until(() => visible('#confirm-visit'), 'blind follow-up');
+  for (const width of [375, 1280]) {
+    await viewport(width);
+    assert.ok(await run('document.documentElement.scrollWidth <= innerWidth'));
+    const promptSize = await run(`(() => {
+      const button = document.querySelector('#confirm-visit');
+      return [button.offsetHeight, button.offsetWidth, button.scrollWidth];
+    })()`);
+    assert.ok(promptSize[0] >= 44 && promptSize[1] >= promptSize[2]);
+    assert.equal(await run(`${targetStatus}.textContent.includes('15–20')`), false);
+    assert.equal(await run(`${targetMarker}.textContent.includes('15–20')`), false);
+    await tap('#confirm-visit');
+    assert.equal(await visible('#check-in[open]'), true);
+    assert.equal(await run("document.querySelector('#check-in input:checked') === null"), true);
+    assert.equal(await run("document.querySelector('#check-in-name').textContent"), fixture.name);
+    followUpLayouts.set(width, await optionLayout());
+    if (width === 375) await tap('.check-in-close');
+  }
+  await viewport(375);
+  await tap('#check-in label:nth-child(4)');
+  await tap('#check-in-submit');
+  await until(() => run(`${targetStatus}.textContent.includes('15–20')`), 'confirmed card');
+  await tap('.check-in-close');
+  assert.equal(await visible('#confirm-visit'), false);
+  assert.equal(await firstCard(), fixture.id);
+  assert.equal(await run(`${targetMarker}.classList.contains('kit-feedback--failure')`), true);
+  assert.equal(await run(`${targetMarker}.textContent.includes('15–20')`), true);
+  await viewport(1280);
+  await tap('#cards .place-title');
+  await tap('#detail-check-in');
+  await tap('#check-in label:nth-child(1)');
+  await tap('#check-in-submit');
+  await until(() => run(`${targetStatus}.textContent.includes('Оценки расходятся')`), 'conflicting reports');
+  await tap('.check-in-close');
+  assert.equal(await firstCard(), originalFirst);
+  assert.equal(await run(`${targetMarker}.classList.contains('kit-feedback--failure')`), false);
+  assert.equal(await run(`${targetMarker}.textContent.includes('15–20')`), false);
+  assert.deepEqual(errors, []);
+  console.log('Blind prompt, confirmation, conflict, marker colour and sort order');
+
+  for (const width of [375, 1280]) {
+    await viewport(width);
+    await send('Page.navigate', {url: origin + '/ui-kit/check-in-example?width=' + width});
+    await until(() => run(`location.search === '?width=${width}' && document.readyState === 'complete' &&
+      document.fonts.status === 'loaded' && !!document.querySelector('#open-check-in')`), 'kit example ' + width);
+    await tap('#open-check-in');
+    await until(() => visible('#check-in[open]'), 'kit dialog ' + width);
+    assert.deepEqual(await optionLayout(), followUpLayouts.get(width));
+    await tap('.check-in-close');
+    await until(async () => !await visible('#check-in[open]'), 'closed kit dialog ' + width);
+  }
+  assert.deepEqual(errors, []);
+  console.log('375px and 1280px: follow-up dialog matches UI Kit');
 } finally {
   socket?.close();
   await Promise.all([chromeProcess.stop(), flaskProcess.stop()]);

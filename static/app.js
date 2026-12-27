@@ -50,7 +50,33 @@ let viewMode='now', myPlan=null, loadedTime='now', loadedDate=null, canPlan=fals
 let selectionVersion = 0, savingPlan = false;
 const pastTimeMessage = 'Это время уже прошло. Записаться нельзя.';
 const planned = () => viewMode==='planned';
-const countLabel = p => planned()?`${p.planned_count} чел.`:p.report_count?`≈${p.people} чел.`:'Нет оценок';
+function countLabel(p) {
+ if (planned()) return `${p.planned_count} чел.`;
+ if (p.confidence === 'confirmed') return `${p.reported_range.replace('-', '–')} чел.`;
+ if (p.request_check) return 'Оценить';
+ if (p.confidence === 'conflict') return 'Спорно';
+ return p.report_count ? 'Ждём' : 'Нет оценок';
+}
+
+function observationText(p) {
+ if (p.request_check) return 'Вы планировали зайти сюда. Сколько людей вы видите сейчас?';
+ if (!p.report_count) return 'Пока нет свежих оценок посетителей.';
+ const count = `Оценок за 30 минут: ${p.report_count}.`;
+ if (p.confidence === 'conflict') return `${count} Посетители сильно расходятся в оценках.`;
+ if (!p.reported_range) return `${count} Ждём подтверждения от других посетителей.`;
+ const range = p.reported_range.replace('-', '–');
+ if (p.confidence === 'confirmed') return `Посетители подтвердили диапазон ${range} человек. ${count}`;
+ return `По сообщениям посетителей, здесь ${range} человек. ${count} Ждём подтверждения.`;
+}
+
+function updatePrompt() {
+ const button = $('#confirm-visit');
+ const place = !planned() && places.find(p => p.request_check);
+ button.hidden = !place;
+ button.textContent = place ? `Вы уже в «${place.name}»? Оцените число посетителей` : '';
+ button.onclick = place ? () => openCheckIn(place.id) : null;
+}
+
 const actionLabel = p => planned()?(myPlan?.place_id===p.id && myPlan.slot===loadedTime?'Отменить план':canPlan?'Пойду сюда':'Время прошло'):'Я здесь';
 const planDisabled = id => savingPlan || (!canPlan && !(myPlan?.place_id===id && myPlan.slot===loadedTime));
 const planActionAttributes = p => `data-plan-place="${escapeHTML(p.id)}" ${planned() && planDisabled(p.id) ? 'disabled' : ''}`;
@@ -95,7 +121,7 @@ function reportSummary(p){
  if(planned())return myPlan?.place_id===p.id?`<span class="visitor-report type-small">Ваш план на сегодня: ${escapeHTML(myPlan.slot)}</span>`:'';
  if(!p.current_report || p.current_report.expires_at*1000 <= Date.now()) return '';
  const minutes=Math.max(0,Math.floor((Date.now()-p.current_report.observed_at*1000)/60000));
- return `<span class="visitor-report type-small">● Последняя оценка: ${escapeHTML(p.current_report.people_range.replace('-', '–'))} человек · ${minutes?minutes+' мин назад':'только что'}</span>`;
+ return `<span class="visitor-report type-small">Оценок: ${p.report_count} · Последняя оценка ${minutes?minutes+' мин назад':'только что'}</span>`;
 }
 const checkInDialog = $('#check-in');
 const checkInForm = $('#check-in-form');
@@ -145,7 +171,7 @@ async function submitCheckIn(event) {
    }
   }
   if (checkInSession === session) {
-   showStatus('#check-in-status', 'Спасибо! Сообщение сохранено и будет видно 30 минут.', 'green');
+   showStatus('#check-in-status', 'Спасибо! Сообщение сохранено на 30 минут. Повторная оценка заменит предыдущую.', 'green');
    checkInSubmit.textContent = 'Ответ сохранён';
   }
  } catch (error) {
@@ -180,7 +206,7 @@ checkInDialog.addEventListener('close', () => {
 
 function initMap(){
  mapResizeObserver?.disconnect();if(schematicMap)schematicMap.remove();schematicMap=null;mapMarkers=null;
- $('#map').innerHTML = `<div class="schematic-head"><span>ОКРЕСТНОСТИ ${universities[university].name}</span><span class="radius-pill">↗ Радиус 1 км</span></div><div class="schematic-canvas" id="schematic-view" aria-label="Схема: используйте плюс и минус для масштаба, стрелки для перемещения"></div><div class="schematic-legend type-small"><span><i class="kit-feedback" aria-hidden="true"></i>Нет оценок</span><span><i class="kit-feedback kit-feedback--success" aria-hidden="true"></i>Свободно</span><span><i class="kit-feedback kit-feedback--warning" aria-hidden="true"></i>Умеренно</span><span><i class="kit-feedback kit-feedback--failure" aria-hidden="true"></i>Загружено</span><small>По оценкам посетителей</small></div><div id="map-selection" class="map-selection kit-card kit-surface-card"></div><div class="schematic-credit type-small"><span>© <a class="kit-link" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a></span></div>`;
+ $('#map').innerHTML = `<div class="schematic-head"><span>ОКРЕСТНОСТИ ${universities[university].name}</span><span class="radius-pill">↗ Радиус 1 км</span></div><div class="schematic-canvas" id="schematic-view" aria-label="Схема: используйте плюс и минус для масштаба, стрелки для перемещения"></div><div class="schematic-legend type-small"><span><i class="kit-feedback" aria-hidden="true"></i>Нет оценок</span><span><i class="kit-feedback kit-feedback--success" aria-hidden="true"></i>Свободно</span><span><i class="kit-feedback kit-feedback--warning" aria-hidden="true"></i>Умеренно</span><span><i class="kit-feedback kit-feedback--failure" aria-hidden="true"></i>Загружено</span><small>Цвет показывает подтверждённые оценки</small></div><div id="map-selection" class="map-selection kit-card kit-surface-card"></div><div class="schematic-credit type-small"><span>© <a class="kit-link" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a></span></div>`;
  if(!window.L){$('#schematic-view').textContent='Не удалось загрузить карту. Обновите страницу.';return;}
  const bounds=L.latLngBounds([[0,0],[1000,1000]]);
  schematicMap=L.map('schematic-view',{crs:L.CRS.Simple,minZoom:-5,maxBounds:bounds,maxBoundsViscosity:1,maxZoom:2,zoomSnap:0.1,zoomDelta:0.25,scrollWheelZoom:true,wheelDebounceTime:40,wheelPxPerZoomLevel:180,zoomAnimation:false,markerZoomAnimation:false,fadeAnimation:false,inertia:false,attributionControl:false});
@@ -266,7 +292,7 @@ function details(id){
  const p=places.find(p=>p.id===id);if(!p)return;
  const description=planned()
   ? `сегодня около ${loadedTime} (±5 минут) сюда собираются ${p.planned_count} чел. Это планы пользователей, а не фактическое число посетителей.`
-  : p.report_count?`Сейчас примерно ${p.people} чел. · оценок за 30 минут: ${p.report_count}`:'Пока нет свежих оценок посетителей. Число людей неизвестно.';
+  : observationText(p);
  $('#detail-content').innerHTML=`<div class="detail-icon">${p.icon}</div><h2 id="detail-title" class="detail-title type-h2">${escapeHTML(p.name)}</h2><p class="detail-text">${p.label} · ≈ ${p.walk} мин пешком от ${universities[university].name}</p>${badge(p)}<p class="detail-text">${description}</p><p class="detail-text">${escapeHTML(p.address === "Адрес не указан в OSM" ? "Адрес не указан" : p.address)}<br>${escapeHTML(p.hours)}</p><a class="source-link kit-link" href="https://yandex.ru/maps/?rtext=${ORIGIN.lat},${ORIGIN.lon}~${p.lat},${p.lon}&rtt=pd" target="_blank" rel="noopener noreferrer">Построить пеший маршрут ↗</a>${reportSummary(p)}<button class="check-in-primary kit-action kit-surface-control" id="detail-check-in" type="button" ${planActionAttributes(p)}>${actionLabel(p)}</button>`;
  $('#detail').showModal();$('#detail-check-in').onclick=()=>{$('#detail').close();choosePlace(id);};locate(id);
 }
@@ -292,8 +318,10 @@ function renderPlaceCard(place) {
 
  if (savedPlan) status.textContent = `План на сегодня · ${loadedTime}`;
  else if (isPlanned) status.textContent = place.status;
- else if (place.report_count) status.textContent = `${place.status} · ≈ ${place.people} чел.`;
- else status.textContent = 'Пока нет оценок';
+ else if (place.confidence === 'confirmed') status.textContent = `${place.status} · ${countLabel(place)}`;
+ else if (place.confidence === 'pending' && place.reported_range)
+  status.textContent = `Оценок: ${place.report_count} · ${place.reported_range.replace('-', '–')} чел. · ${place.status}`;
+ else status.textContent = place.report_count || place.request_check ? place.status : 'Пока нет оценок';
 
  const tone = statusStyles[savedPlan ? 'green' : place.tone];
  if (tone) status.classList.add(tone);
@@ -307,13 +335,14 @@ function renderPlaceCard(place) {
 }
 
 function render(){
+ updatePrompt();
  const sort=$('#sort').value;
  const list=places.filter(p=>category==='all'||(category==='favorites'?saved.has(p.id):p.category===category));
  list.sort((a,b) => {
   let order;
   if(sort === 'walk') order = a.walk - b.walk;
   else if(planned()) order = a.planned_count - b.planned_count;
-  else order = Number(b.report_count > 0) - Number(a.report_count > 0) || a.load - b.load;
+  else order = Number(b.confidence === 'confirmed') - Number(a.confidence === 'confirmed') || a.load - b.load;
   return order || Number(saved.has(b.id)) - Number(saved.has(a.id)) || a.distance - b.distance;
  });
  $('#count').textContent=list.length;$('#fav-count').textContent=places.filter(p=>saved.has(p.id)).length;$('#empty').hidden=!!list.length;
@@ -343,7 +372,7 @@ function render(){
  document.querySelectorAll('[data-detail]').forEach(b=>b.onclick=()=>details(b.dataset.detail));
  document.querySelectorAll('[data-plan]').forEach(b=>b.onclick=()=>updatePlan(b.dataset.plan));
  $('#empty').textContent=category==='favorites'?'Пока нет избранных заведений рядом с этим вузом. Добавь место кнопкой «Избранное».':'Для выбранного фильтра заведений нет.';
- $('.schematic-legend').innerHTML=planned()?'<span>Число людей, планирующих прийти ±5 минут</span>':'<span><i class="kit-feedback" aria-hidden="true"></i>Нет оценок</span><span><i class="kit-feedback kit-feedback--success" aria-hidden="true"></i>Свободно</span><span><i class="kit-feedback kit-feedback--warning" aria-hidden="true"></i>Умеренно</span><span><i class="kit-feedback kit-feedback--failure" aria-hidden="true"></i>Загружено</span><small>По оценкам посетителей</small>';
+ $('.schematic-legend').innerHTML=planned()?'<span>Число людей, планирующих прийти ±5 минут</span>':'<span><i class="kit-feedback" aria-hidden="true"></i>Нет оценок</span><span><i class="kit-feedback kit-feedback--success" aria-hidden="true"></i>Свободно</span><span><i class="kit-feedback kit-feedback--warning" aria-hidden="true"></i>Умеренно</span><span><i class="kit-feedback kit-feedback--failure" aria-hidden="true"></i>Загружено</span><small>Цвет показывает подтверждённые оценки</small>';
 }
 function loadSelection(){
  selectionVersion++;
@@ -366,8 +395,7 @@ async function load({keepDialogs = false} = {}){
   $('#result-label').textContent=planned()?`Планы на сегодня · ${data.time} ±${data.window_minutes} мин`:'Загруженность сейчас';
   $('#sort').options[0].textContent=planned()?'Сначала меньше планов':'Сначала свободные';
   render();
-  const rated=places.filter(p=>p.report_count>0);
-  $('#tip').textContent=planned()?'Учитываются планы на сегодня в пределах ±5 минут от выбранного времени. Новый план заменяет предыдущий.':rated.length?`Есть свежие оценки для ${rated.length} мест. Примерное число людей — по сообщениям за последние 30 минут.`:'Пока нет свежих оценок. Нажми «Я здесь», чтобы сообщить, сколько людей сейчас в заведении.';
+  $('#tip').textContent=planned()?'Учитываются планы на сегодня в пределах ±5 минут от выбранного времени. Новый план заменяет предыдущий.':'Для цветной метки нужны две совпадающие оценки от тех, кто заранее планировал визит. Если вы уже на месте, нажмите «Я здесь».';
  }catch(error){if(version!==loadVersion)return;places=[];render();$('#empty').hidden=true;$('#plan-time-note').textContent='';$('#results-error').hidden=false;$('#results-error').textContent=error.message||'Не удалось загрузить места. Повторите поиск.';}
  finally{if(version===loadVersion){b.disabled=false;b.removeAttribute('aria-busy');$('#search-label').textContent='Найти место';}}
 }

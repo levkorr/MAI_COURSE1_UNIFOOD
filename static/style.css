@@ -159,3 +159,13 @@ h1, h2, h3 { margin: 0; }
   .results > #place-map { align-self: stretch; min-inline-size: 0; }
   #map-notes > .map-caption { margin-block-start: 0; }
 }
+
+#confirm-visit {
+  margin-block: var(--space-12);
+  max-inline-size: 100%;
+  min-block-size: var(--target-min);
+  block-size: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#confirm-visit[hidden] { display: none; }

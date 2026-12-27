@@ -45,6 +45,14 @@ def prepare_schema(db):
         university TEXT NOT NULL DEFAULT 'mai', PRIMARY KEY (visitor_id, visit_date))''')
     if 'university' not in [row['name'] for row in db.execute('PRAGMA table_info(visit_plans)')]:
         db.execute("ALTER TABLE visit_plans ADD COLUMN university TEXT NOT NULL DEFAULT 'mai'")
+    if 'created_at' not in [row['name'] for row in db.execute('PRAGMA table_info(visit_plans)')]:
+        db.execute('ALTER TABLE visit_plans ADD COLUMN created_at REAL')
+    columns = {row['name'] for row in db.execute('PRAGMA table_info(visitor_observations)')}
+    for name, kind in [('visitor_id', 'TEXT'), ('first_at', 'REAL'), ('planned_at', 'REAL')]:
+        if name not in columns:
+            db.execute(f'ALTER TABLE visitor_observations ADD COLUMN {name} {kind}')
+    db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS observation_per_visitor
+        ON visitor_observations(place_id, visitor_id)""")
     db.execute('''INSERT INTO visitor_observations (place_id, people_range, observed_at)
         SELECT r.place_id, r.people_range, r.observed_at FROM reports r
         WHERE NOT EXISTS (
@@ -63,13 +71,13 @@ def database(path, *, existing=False, write=False):
         raise sqlite3.OperationalError(f'Cannot open SQLite database {path}: {error}') from error
     with closing(connection) as db, db:
         db.row_factory = sqlite3.Row
-        if db.execute('PRAGMA user_version').fetchone()[0] == 0:
+        if db.execute('PRAGMA user_version').fetchone()[0] < 2:
             with db:
                 db.execute('BEGIN IMMEDIATE')
                 # A different connection may have migrated the file while we waited.
-                if db.execute('PRAGMA user_version').fetchone()[0] == 0:
+                if db.execute('PRAGMA user_version').fetchone()[0] < 2:
                     prepare_schema(db)
-                    db.execute('PRAGMA user_version = 1')
+                    db.execute('PRAGMA user_version = 2')
         db.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
         yield db
 
@@ -82,9 +90,9 @@ def import_sqlite(path, url):
             snapshot.row_factory = sqlite3.Row
             prepare_schema(snapshot)
             observations = snapshot.execute(
-                'SELECT place_id, people_range, observed_at FROM visitor_observations ORDER BY id')
+                'SELECT place_id, people_range, observed_at, visitor_id, first_at, planned_at FROM visitor_observations ORDER BY id')
             plans = snapshot.execute(
-                'SELECT visitor_id, visit_date, place_id, slot, university FROM visit_plans')
+                'SELECT visitor_id, visit_date, place_id, slot, university, created_at FROM visit_plans')
             with postgres_database(url) as target:
                 target.execute('LOCK TABLE visitor_observations, visit_plans IN SHARE ROW EXCLUSIVE MODE')
                 contents = target.execute('''SELECT EXISTS (SELECT 1 FROM visitor_observations)
@@ -92,11 +100,11 @@ def import_sqlite(path, url):
                 if contents['has_data']:
                     raise ValueError('Supabase app tables must be empty before importing')
                 for row in observations:
-                    target.execute('''INSERT INTO visitor_observations (place_id, people_range, observed_at)
-                        VALUES (?, ?, ?)''', tuple(row))
+                    target.execute('''INSERT INTO visitor_observations (place_id, people_range, observed_at, visitor_id, first_at, planned_at)
+                        VALUES (?, ?, ?, ?, ?, ?)''', tuple(row))
                 for row in plans:
-                    target.execute('''INSERT INTO visit_plans (visitor_id, visit_date, place_id, slot, university)
-                        VALUES (?, ?, ?, ?, ?)''', tuple(row))
+                    target.execute('''INSERT INTO visit_plans (visitor_id, visit_date, place_id, slot, university, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?)''', tuple(row))
 
 
 def main():

@@ -1,3 +1,4 @@
+from collections import Counter
 from flask import Flask, jsonify, render_template, request, g
 from places_source import get_places
 from pathlib import Path
@@ -21,6 +22,9 @@ if configured_db is not None and not app.config['DATABASE_URL'] and not os.envir
     app.config['REPORT_DB'] = str(path)
 PEOPLE_RANGES = ('0-5', '5-10', '10-15', '15-20')
 REPORT_LIFETIME = 30 * 60
+GROUP_WINDOW = 120
+FOLLOW_UP_DELAY = 180
+REQUIRED_CHECKS = 2
 PLAN_WINDOW = 5
 MOSCOW = timezone(timedelta(hours=3))
 
@@ -71,23 +75,66 @@ SLOTS = UNIVERSITIES['mai']['slots']
 
 
 
-def occupancy(place, observations):
-    count = len(observations)
-    people = round(sum((int(row['people_range'].split('-')[0]) + int(row['people_range'].split('-')[1])) / 2
-                       for row in observations) / count, 1) if count else None
-    load = min(100, round(people / 20 * 100)) if count else 0
-    latest = observations[-1] if count else None
+def nearby_plan(plan, place_id, now):
+    if not plan or plan['place_id'] != place_id or plan['created_at'] is None:
+        return None
+    if abs(slot_minutes(plan['slot']) - (now.hour * 60 + now.minute)) <= PLAN_WINDOW:
+        return plan['created_at']
+    return None
+
+
+def occupancy(place, observations, *, plan=None, now=None):
     result = {key: value for key, value in place.items() if key not in ('price', 'base')}
-    return dict(result, load=load, people=people, report_count=count,
-                status='Нет оценок' if not count else 'Свободно' if load < 45 else 'Умеренно' if load < 70 else 'Много людей',
-                tone='neutral' if not count else 'green' if load < 45 else 'amber' if load < 70 else 'red',
-                current_report=report_json(latest) if latest else None)
+    result.update(load=0, people=None, report_count=0, status='Нет оценок', tone='neutral',
+                  current_report=None, confidence='empty', request_check=False, reported_range=None)
+    if not observations:
+        return result
+
+    start = min(row['first_at'] for row in observations)
+    planned_at = nearby_plan(plan, place['id'], now) if plan else None
+    # Keep the answer blind on the list, detail page and map, including before the prompt.
+    if (planned_at is not None and planned_at < start
+            and not any(row['visitor_id'] == g.visitor_id for row in observations)):
+        if time.time() >= start + FOLLOW_UP_DELAY:
+            result.update(request_check=True, status='Нужна ваша оценка', confidence='requested')
+        return result
+
+    ranges = {row['people_range'] for row in observations}
+    result.update(report_count=len(observations), current_report=report_json(observations[-1]),
+                  confidence='pending', status='Ждём подтверждения')
+    if len(ranges) == 1:
+        result['reported_range'] = observations[0]['people_range']
+    indices = [PEOPLE_RANGES.index(value) for value in ranges]
+    if max(indices) - min(indices) >= 2:
+        result.update(confidence='conflict', status='Оценки расходятся')
+        return result
+
+    # A burst supplies one initial signal, regardless of how many browsers sent it.
+    initial = {row['people_range'] for row in observations if row['first_at'] < start + GROUP_WINDOW}
+    checks = Counter(row['people_range'] for row in observations
+                     if row['first_at'] >= start + FOLLOW_UP_DELAY
+                     and row['planned_at'] is not None and row['planned_at'] < start)
+    matches = [interval for interval in initial if checks[interval] >= REQUIRED_CHECKS]
+    if len(matches) > 1:
+        # Two qualifying ranges have no unique answer. Never depend on set iteration order.
+        result.update(confidence='conflict', status='Оценки расходятся')
+    elif matches:
+        interval = matches[0]
+        low, high = map(int, interval.split('-'))
+        people = (low + high) / 2
+        load = round(people / 20 * 100)
+        result.update(confidence='confirmed', people=people, load=load, reported_range=interval,
+                      status='Свободно' if load < 45 else 'Умеренно' if load < 70 else 'Много людей',
+                      tone='green' if load < 45 else 'amber' if load < 70 else 'red')
+    return result
 
 
-def active_observations(db):
+def active_observations(db, timestamp):
     result = {}
-    for row in db.execute('SELECT * FROM visitor_observations WHERE observed_at > ? ORDER BY observed_at, id',
-                          (time.time() - REPORT_LIFETIME,)):
+    for row in db.execute("""SELECT place_id, visitor_id, people_range, observed_at, planned_at,
+                                    COALESCE(first_at, observed_at) AS first_at
+                             FROM visitor_observations WHERE observed_at > ?
+                             ORDER BY observed_at, id""", (timestamp - REPORT_LIFETIME,)):
         result.setdefault(row['place_id'], []).append(row)
     return result
 
@@ -129,11 +176,11 @@ def places():
     with report_database() as db:
         now = datetime.now(MOSCOW)
         today = now.date().isoformat() if slot == 'now' else g.visit_date
-        own = db.execute('SELECT place_id, slot FROM visit_plans WHERE visitor_id=? AND visit_date=? AND university=?',
+        own = db.execute('SELECT place_id, slot, created_at FROM visit_plans WHERE visitor_id=? AND visit_date=? AND university=?',
                          (g.visitor_id, today, g.university)).fetchone()
         if slot == 'now':
-            reports = active_observations(db)
-            result = [occupancy(p, reports.get(p['id'], [])) for p in data['places']]
+            reports = active_observations(db, time.time())
+            result = [occupancy(p, reports.get(p['id'], []), plan=own, now=now) for p in data['places']]
         else:
             minute = slot_minutes(slot)
             counts = {}
@@ -148,7 +195,7 @@ def places():
                             status=f'Планируют: {count} чел.', tone='green' if count else 'neutral')
                 result.append(item)
     return jsonify(places=result, time=slot, mode='now' if slot == 'now' else 'planned',
-                   visit_date=today, window_minutes=PLAN_WINDOW, my_plan=dict(own) if own else None,
+                   visit_date=today, window_minutes=PLAN_WINDOW, my_plan=dict(place_id=own['place_id'], slot=own['slot']) if own else None,
                    can_plan=slot != 'now' and (today > now.date().isoformat() or slot_minutes(slot) > now.hour*60 + now.minute),
                    demo=False, source=data['source'], fetched_at=data['fetched_at'],
                    stale=stale, university=g.university, campus=UNIVERSITIES[g.university]['campus'])
@@ -175,9 +222,9 @@ def plan_visit():
         return jsonify(error='Заведение не найдено'), 404
     today = g.visit_date
     with report_database(write=True) as db:
-        db.execute('INSERT INTO visit_plans (visitor_id, visit_date, place_id, slot, university) VALUES (?, ?, ?, ?, ?) '
-                   'ON CONFLICT(visitor_id, visit_date) DO UPDATE SET place_id=excluded.place_id, slot=excluded.slot, university=excluded.university',
-                   (g.visitor_id, today, place_id, payload['time'], g.university))
+        db.execute('INSERT INTO visit_plans (visitor_id, visit_date, place_id, slot, university, created_at) VALUES (?, ?, ?, ?, ?, ?) '
+                   'ON CONFLICT(visitor_id, visit_date) DO UPDATE SET place_id=excluded.place_id, slot=excluded.slot, university=excluded.university, created_at=excluded.created_at',
+                   (g.visitor_id, today, place_id, payload['time'], g.university, time.time()))
     return jsonify(my_plan=dict(place_id=place_id, slot=payload['time']), visit_date=today), 201
 
 
@@ -203,9 +250,23 @@ def check_in():
         return jsonify(error='Заведение не найдено'), 404
     observed_at = time.time()
     with report_database(write=True) as db:
-        db.execute('INSERT INTO visitor_observations (place_id, people_range, observed_at) VALUES (?, ?, ?)',
-                   (place_id, payload['people_range'], observed_at))
-        observations = active_observations(db).get(place_id, [])
+        now = datetime.now(MOSCOW)
+        plan = db.execute("""SELECT place_id, slot, created_at FROM visit_plans
+                             WHERE visitor_id=? AND visit_date=? AND university=?""",
+                          (g.visitor_id, now.date().isoformat(), g.university)).fetchone()
+        # Updating an early vote must not turn it into a later confirmation.
+        db.execute("""INSERT INTO visitor_observations
+                      (place_id, visitor_id, people_range, observed_at, first_at, planned_at)
+                      VALUES (?, ?, ?, ?, ?, ?)
+                      ON CONFLICT(place_id, visitor_id) DO UPDATE SET
+                        people_range=excluded.people_range, observed_at=excluded.observed_at,
+                        first_at=CASE WHEN visitor_observations.observed_at <= ?
+                                      THEN excluded.first_at ELSE visitor_observations.first_at END,
+                        planned_at=CASE WHEN visitor_observations.observed_at <= ?
+                                        THEN excluded.planned_at ELSE visitor_observations.planned_at END""",
+                   (place_id, g.visitor_id, payload['people_range'], observed_at, observed_at,
+                    nearby_plan(plan, place_id, now), observed_at - REPORT_LIFETIME, observed_at - REPORT_LIFETIME))
+        observations = active_observations(db, observed_at).get(place_id, [])
     place = next(p for p in data['places'] if p['id'] == place_id)
     result = occupancy(place, observations)
     return jsonify(place=result, current_report=result['current_report']), 201

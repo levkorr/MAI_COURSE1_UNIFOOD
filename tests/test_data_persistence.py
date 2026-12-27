@@ -85,7 +85,7 @@ class DataPersistenceTest(unittest.TestCase):
         self.init_db()
         self.assertEqual(self.api('write'), [201, 201])
         plan = {'place_id': 'node/1', 'slot': '12:30'}
-        self.assertEqual(self.api('read'), [7.5, 1, plan, 1, None, True])
+        self.assertEqual(self.api('read'), [None, 1, plan, 1, None, True])
         self.assertEqual(self.api('expired'), [None, 0, plan, 1, None, True])
         self.assertEqual(self.api('update'), [201, [0, 1], 200, None])
 
@@ -102,6 +102,25 @@ with patch.object(sqlite3, 'connect', open_readonly):
 ''', succeeds=False)
         self.assertIn('readonly', result.stderr.lower())
 
+    def test_version_one_keeps_old_observations_and_upgrades_once(self):
+        with closing(sqlite3.connect(self.db)) as db:
+            db.executescript("""
+                CREATE TABLE visitor_observations (id INTEGER PRIMARY KEY, place_id TEXT NOT NULL,
+                    people_range TEXT NOT NULL, observed_at REAL NOT NULL);
+                INSERT INTO visitor_observations VALUES (1, 'node/1', '5-10', 999);
+                CREATE TABLE visit_plans (visitor_id TEXT NOT NULL, visit_date TEXT NOT NULL,
+                    place_id TEXT NOT NULL, slot TEXT NOT NULL, university TEXT NOT NULL DEFAULT 'mai',
+                    PRIMARY KEY(visitor_id, visit_date));
+                PRAGMA user_version = 1;
+            """)
+        self.assertEqual(self.api('read')[:2], [None, 1])
+        self.assertEqual(self.api('write'), [201, 201])
+        self.assertEqual(self.api('write'), [201, 201])
+        self.assertEqual(self.api('read')[:2], [None, 2])
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 2)
+            self.assertEqual(db.execute('SELECT COUNT(visitor_id) FROM visitor_observations').fetchone()[0], 1)
+
     def test_legacy_database_copy_preserves_records(self):
         old_path = self.db.with_name('old.sqlite3')
         with closing(sqlite3.connect(old_path)) as old, closing(sqlite3.connect(self.db)) as copied:
@@ -115,6 +134,6 @@ with patch.object(sqlite3, 'connect', open_readonly):
                         (VISITOR, '2026-11-25', 'node/1', '12:30'))
             old.commit()
             old.backup(copied)
-        expected = [7.5, 1, {'place_id': 'node/1', 'slot': '12:30'}, 1, None, True]
+        expected = [None, 1, {'place_id': 'node/1', 'slot': '12:30'}, 1, None, True]
         self.assertEqual(self.api('read'), expected)
         self.assertEqual(self.api('read'), expected)
