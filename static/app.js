@@ -392,13 +392,22 @@ async function load({keepDialogs = false} = {}){
   if(!response.ok)throw Error(data.error||'Не удалось загрузить места');
   places=data.places;viewMode=data.mode;myPlan=data.my_plan;loadedTime=data.time;loadedDate=data.visit_date;canPlan=data.can_plan;
   $('#plan-time-note').textContent=planned()&&!canPlan?pastTimeMessage:'';
-  $('#result-label').textContent=planned()?`Планы на сегодня · ${data.time} ±${data.window_minutes} мин`:'Загруженность сейчас';
+  $('#ratings-help').hidden = planned();
+  $('#result-label').hidden = !planned();
+  if (planned()) $('#result-label').textContent = `Планы на сегодня · ${data.time} ±${data.window_minutes} мин`;
   $('#sort').options[0].textContent=planned()?'Сначала меньше планов':'Сначала свободные';
   render();
   $('#tip').textContent=planned()?'Учитываются планы на сегодня в пределах ±5 минут от выбранного времени. Новый план заменяет предыдущий.':'Для цветной метки нужны две совпадающие оценки от тех, кто заранее планировал визит. Если вы уже на месте, нажмите «Я здесь».';
  }catch(error){if(version!==loadVersion)return;places=[];render();$('#empty').hidden=true;$('#plan-time-note').textContent='';$('#results-error').hidden=false;$('#results-error').textContent=error.message||'Не удалось загрузить места. Повторите поиск.';}
  finally{if(version===loadVersion){b.disabled=false;b.removeAttribute('aria-busy');$('#search-label').textContent='Найти место';}}
 }
+const ratingsGuide = $('#ratings-guide');
+$('#ratings-help').onclick = () => ratingsGuide.showModal();
+ratingsGuide.querySelector('.dialog-close').onclick = () => ratingsGuide.close();
+ratingsGuide.onclick = event => {
+ if (event.target === ratingsGuide) ratingsGuide.close();
+};
+
 $('#break').onchange=()=>{setTimes();loadSelection();};$('#time').onchange=loadSelection;$('#search').onclick=load;$('#sort').onchange=render;document.querySelectorAll('[data-category]').forEach(b=>b.onclick=()=>{category=b.dataset.category;document.querySelectorAll('[data-category]').forEach(c=>{c.setAttribute('aria-pressed',b===c);});render();});$('#close-dialog').onclick=()=>$('#detail').close();$('#detail').onclick=e=>{if(e.target===$('#detail'))$('#detail').close();};initMap();setBreaks();load();
 
 setInterval(()=>{if(!document.hidden && !document.querySelector("dialog[open]"))load();},60000);

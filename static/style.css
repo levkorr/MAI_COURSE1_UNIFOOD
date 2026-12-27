@@ -135,13 +135,24 @@ h1, h2, h3 { margin: 0; }
 #map .leaflet-popup-content { margin: var(--space-16); padding-inline-end: var(--space-16); }
 #map .leaflet-tooltip { background: var(--surface-float); color: var(--color-text); box-shadow: var(--surface-shadow-float); }
 
-#detail {
+#detail, #ratings-guide {
   inline-size: min(32rem, calc(100% - 2 * var(--page-gutter)));
   max-block-size: calc(100dvh - 2 * var(--page-gutter));
   padding: var(--panel-padding);
   color: var(--color-text);
   overflow: auto;
   overflow-wrap: anywhere;
+}
+#ratings-help { padding-inline: var(--space-8); }
+#ratings-guide h2 { flex: 1; }
+#ratings-guide p { margin-block: var(--space-12); }
+#ratings-guide p:last-child { margin-block-end: 0; color: var(--color-muted); }
+#ratings-guide ul {
+  display: grid;
+  gap: var(--space-8);
+  list-style: none;
+  padding: 0;
+  margin: 0;
 }
 .dialog-close { margin-inline-start: auto; }
 .source-link { display: inline-flex; align-items: center; min-block-size: var(--target-min); }

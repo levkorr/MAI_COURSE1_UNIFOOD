@@ -120,10 +120,19 @@ try {
   await run("document.querySelector('.place-title').focus(); load(); true");
   await until(ready, 'refreshed cards');
   assert.equal(await run('document.activeElement.dataset.detail'), firstId);
+  assert.ok(await visible('#ratings-help'));
+  assert.ok(await run("document.querySelector('#ratings-help').offsetHeight >= 44"));
+  await tap('#ratings-help');
+  await until(() => visible('#ratings-guide[open]'), 'ratings help at 320px');
+  assert.ok(await run("document.querySelector('#ratings-guide').scrollWidth <= document.querySelector('#ratings-guide').clientWidth"));
+  await tap('#ratings-guide .dialog-close');
+  await until(() => run("document.activeElement.id === 'ratings-help'"), 'ratings help closed');
   await tap('[data-save]');
   assert.equal(await run("document.querySelector('#fav-count').textContent"), '1');
   await select('#time', "'12:30'");
   await until(ready, 'MAI plan time');
+  assert.equal(await visible('#ratings-help'), false);
+  assert.equal(await visible('#result-label'), true);
   // Delay delivery of a real POST response until another campus's details are open.
   await run(`(() => {
     const realFetch = window.fetch.bind(window);
@@ -306,6 +315,29 @@ try {
     assert.ok(promptSize[0] >= 44 && promptSize[1] >= promptSize[2]);
     assert.equal(await run(`${targetStatus}.textContent.includes('15–20')`), false);
     assert.equal(await run(`${targetMarker}.textContent.includes('15–20')`), false);
+    await tap('#ratings-help');
+    await until(() => visible('#ratings-guide[open]'), 'ratings guide ' + width);
+    assert.ok(await run(`(() => {
+      const guide = document.querySelector('#ratings-guide');
+      const button = document.querySelector('#ratings-help');
+      const close = guide.querySelector('.dialog-close');
+      return guide.matches(':modal') && guide.scrollWidth <= guide.clientWidth &&
+        guide.offsetHeight <= innerHeight && button.offsetHeight >= 44 && close.offsetWidth >= 44 &&
+        document.activeElement === close && button.textContent === document.querySelector('#ratings-title').textContent;
+    })()`));
+    const guideColors = await run(`[...document.querySelectorAll('#ratings-guide .kit-feedback')]
+      .map(el => getComputedStyle(el).backgroundColor)`);
+    assert.equal(guideColors.length, 3);
+    assert.equal(new Set(guideColors).size, 3);
+    if (width === 375) {
+      await tap('#ratings-guide .dialog-close');
+    } else {
+      for (const type of ['keyDown', 'keyUp']) {
+        await send('Input.dispatchKeyEvent', {type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27});
+      }
+    }
+    await until(() => run("!document.querySelector('#ratings-guide').open && document.activeElement.id === 'ratings-help'"),
+      'ratings help focus');
     await tap('#confirm-visit');
     assert.equal(await visible('#check-in[open]'), true);
     assert.equal(await run("document.querySelector('#check-in input:checked') === null"), true);
@@ -313,6 +345,7 @@ try {
     followUpLayouts.set(width, await optionLayout());
     if (width === 375) await tap('.check-in-close');
   }
+  console.log('375px and 1280px: ratings help, map legend and focus return');
   await viewport(375);
   await tap('#check-in label:nth-child(4)');
   await tap('#check-in-submit');
